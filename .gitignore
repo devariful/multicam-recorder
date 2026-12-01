@@ -4,3 +4,6 @@ __pycache__/
 *.mov
 *.jpg
 *.zip
+build/
+dist/
+*.spec

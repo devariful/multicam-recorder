@@ -15,11 +15,23 @@ one-click Record/Stop — start and stop any camera independently, or all at onc
 
 ## Run
 
-Double-click **`Multicam Recorder.bat`** in this folder (or the **Multicam Recorder**
-shortcut on the Desktop) — that's the actual way to launch it. `app.py` itself can't be
-double-clicked usefully: this machine has no `.py` file association, so opening it
-directly from Explorer does nothing. The `.bat` runs `pythonw app.py` with no console
-window. To run it from a terminal instead: `python app.py` (from this folder).
+Double-click the **Multicam Recorder** shortcut on the Desktop — a real standalone
+`.exe` (`dist/MulticamRecorder.exe`, built with PyInstaller), its own icon, no Python
+console, nothing to set up. `app.py` itself can't be double-clicked usefully from
+Explorer (no `.py` file association exists on this machine), which is why this exists.
+
+Rebuilding the `.exe` after changing the code (one command, needs `pip install
+pyinstaller` once):
+
+```
+pyinstaller --onefile --windowed --name "MulticamRecorder" --icon icon.ico app.py
+```
+
+`ffmpeg` is still found via PATH at runtime same as always — bundling the app doesn't
+bundle `ffmpeg` itself, so it must stay installed/on PATH on whatever machine runs it.
+
+To run from source instead (e.g. while developing): `python app.py` from this folder,
+or double-click `Multicam Recorder.bat` (runs `pythonw app.py`, no console window).
 
 ## Usage
 
