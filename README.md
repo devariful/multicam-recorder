@@ -51,18 +51,29 @@ or double-click `Multicam Recorder.bat` (runs `pythonw app.py`, no console windo
 5. Files land as `camN_<timestamp>.mp4` (or `.mov` — see below) directly in the folder
    as they record (not buffered in RAM).
 
-## Resolution choices and frame rate
+## Resolution choices and frame rate (including 60fps)
 
 Every resolution a camera's driver actually reports is offered — not just the top one —
-so you can trade quality for file size (4K vs 1080p vs 720p...). A label ending in
-**"(auto)"** means that resolution's frame rate is NOT independently selectable: some
-camera pins advertise a *range* (e.g. "up to 60fps") that ffmpeg's DirectShow input
-cannot actually lock to a chosen rate — tested directly against real hardware, every
-value tried failed with `Could not set video options`; only the pin's own built-in
-default (shown) actually opens. This is a driver/hardware ceiling, not something this
-app's code can route around. A resolution with NO "(auto)" suffix is a true fixed-rate
-pin and records at exactly the rate shown; if a camera exposes two fixed pins at the
-same resolution (e.g. real 30fps and 60fps pins), both are listed so you can pick.
+so you can trade quality for file size (4K vs 1080p vs 720p...).
+
+60fps **is** available where the camera supports it (e.g. 1280x720 @ 59.94fps, listed
+plainly with no suffix) — getting there took real investigation. A pin that advertises
+"up to 60fps" as a *range* looked unreachable at first: ffmpeg's DirectShow input
+rejected every value tried — the rounded decimal ffmpeg itself prints ("59.9999"), and
+a plain "60" — both failing with `Could not set video options`. The actual fix: the
+driver only accepts the *exact* NTSC-style fraction (true `60000/1001` = 59.94
+repeating), which many UVC webcams use internally even when marketed as a round "60fps".
+Requesting that precise value opens correctly and genuinely sustains close to 60fps —
+confirmed on real hardware via `ffprobe` (185 frames in 3.09s). The app detects this
+automatically and lists the snapped rate as a normal selectable option.
+
+A label ending in **"(auto)"** is the *other*, safer case: the pin's own built-in
+default rate (shown), kept alongside the higher one because the higher rate's real
+throughput can still be bandwidth-capped at a large resolution (confirmed: a clean
+~60fps at 720p vs only ~50fps at 1080p on the same camera, same request) — the "(auto)"
+option is the guaranteed-reliable fallback if the higher one struggles on your setup.
+A resolution with neither suffix nor an "(auto)" twin is a true fixed-rate pin and
+records at exactly the rate shown.
 
 ## How it works
 

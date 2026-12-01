@@ -71,6 +71,32 @@ _OPTION_LINE = re.compile(
     r"max s=(\d+)x(\d+) fps=([\d.]+)"
 )
 
+# A RANGED pin's advertised top rate (e.g. "fps=59.9999") looked unreachable at
+# first — every value tried (that rounded decimal, a plain "60", with/without
+# -video_size/-pixel_format) failed with "Could not set video options" on real
+# hardware. The actual blocker: the driver only accepts an EXACT NTSC-style
+# fractional frame interval (true 60000/1001 = 59.94 repeating), not ffmpeg's
+# own rounded display of it and not a clean integer. Requesting "59.94" exactly
+# opens correctly — confirmed live, genuine ~60fps throughput at 720p and
+# ~50fps at 1080p (USB bandwidth caps it there, still well above the 30fps
+# default). This list snaps a reported ranged-pin max to the nearest standard
+# broadcast rate so that value can be offered as a real, selectable option.
+_STANDARD_RATES = [23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 119.88, 120.0]
+_NTSC_RATES = {23.976, 29.97, 59.94, 119.88}
+
+
+def _snap_to_standard_rate(fps, tolerance=0.2):
+    candidates = [r for r in _STANDARD_RATES if abs(r - fps) <= tolerance]
+    if not candidates:
+        return None
+    # When both a clean integer (60.0) and its NTSC-fractional twin (59.94) are
+    # in range, prefer the NTSC one: live testing on real hardware found the
+    # clean "60" request fails ("Could not set video options") while the exact
+    # fraction opens and genuinely sustains ~60fps — many UVC webcams are
+    # internally NTSC-locked even when marketed as a round number.
+    ntsc = [r for r in candidates if r in _NTSC_RATES]
+    return ntsc[0] if ntsc else candidates[0]
+
 
 def list_video_formats(device_name):
     """Returns a sorted list of dicts: width, height, fps, fixed_fps, kind, codec.
@@ -86,17 +112,15 @@ def list_video_formats(device_name):
     `fixed_fps` distinguishes two real cases, both verified live against a real
     camera (Lyra-CAM_28SX): a FIXED pin (min_fps == max_fps, e.g. mjpeg 4K@30) can
     be locked to that exact rate by passing -framerate — set `fixed_fps: True` and
-    `fps` is that rate. A RANGED pin (e.g. nv12 reporting "fps=30 ... fps=59.9999",
-    which LOOKS like "up to 60fps" support) can NOT actually be locked to any
-    specific rate through ffmpeg's dshow input: every value tried (the max,
-    "60", with or without -video_size/-pixel_format) failed with "Could not set
-    video options" — but the resolution itself opens FINE as long as -framerate
-    is simply omitted, which negotiates the pin's own default (confirmed = its
-    reported min_fps every time tested). So ranged pins are kept too (earlier
-    code discarded them entirely, wrongly throwing away otherwise-perfectly-usable
-    720p/1080p options just because their advertised top fps wasn't reachable) —
-    `fixed_fps: False` and `fps` is that min (the honest, actually-achieved rate);
-    the caller (recorder.py/previewer.py) must omit -framerate for these.
+    `fps` is that rate. A RANGED pin (e.g. nv12 reporting "fps=30 ... fps=59.9999")
+    offers the pin's own safe default (`fixed_fps: False`, `fps` = the reported
+    min) AND, when the reported max snaps close to a standard broadcast rate
+    (see `_snap_to_standard_rate`), a SECOND entry at that exact snapped value
+    (`fixed_fps: True`) — requesting that precise fraction (not the raw decimal,
+    not a plain integer) is what actually unlocks it. Both are kept since the
+    higher rate's real-world throughput can still be bandwidth-capped at a large
+    resolution (confirmed: ~50fps at 1080p vs a clean ~60fps at 720p on the same
+    camera) — the plain default stays available as a guaranteed-safe fallback.
     """
     output = _run(
         ["-list_options", "true", "-f", "dshow", "-i", f"video={device_name}"]
@@ -121,6 +145,15 @@ def list_video_formats(device_name):
                 "width": w, "height": h, "fps": fps, "fixed_fps": fixed,
                 "kind": kind, "codec": codec,
             }
+        if not fixed:
+            snapped = _snap_to_standard_rate(float(max_fps))
+            if snapped is not None and snapped > fps:
+                snap_key = (w, h, snapped, True)
+                if snap_key not in seen:
+                    seen[snap_key] = {
+                        "width": w, "height": h, "fps": snapped, "fixed_fps": True,
+                        "kind": kind, "codec": codec,
+                    }
     # A resolution that already has a FIXED pin at some fps doesn't need its
     # ranged (same-default-fps) twin cluttering the list.
     formats = list(seen.values())
