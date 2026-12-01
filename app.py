@@ -7,7 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 import devices
 from previewer import PreviewFeed
@@ -33,7 +33,14 @@ ACCENT_HOVER = "#ff5a5f"
 GREEN = "#2ecc71"
 FONT_FAMILY = "Segoe UI"
 PLACEHOLDER_COLOR = (18, 19, 23)
-PREVIEW_TARGET_WIDTH = 360
+# The on-screen preview box is a FIXED size regardless of the camera's chosen
+# aspect/crop (Standard/Shorts/Square) — the image is letterboxed/pillarboxed
+# to fit. Without this, picking Shorts (9:16) made the live preview frame
+# itself tall (e.g. 360x640px), which grew the whole tile and pushed its
+# resolution/mic/aspect dropdowns and Record button off the bottom of the
+# window - reported live, visually confirmed via screenshot.
+PREVIEW_BOX_WIDTH = 360
+PREVIEW_BOX_HEIGHT = 240
 
 ASPECT_LABELS = {
     "standard": "Standard (16:9)",
@@ -72,7 +79,7 @@ class CameraRow:
         self.preview_label = tk.Label(preview_wrap, bg="black", bd=0)
         self.preview_label.pack()
         self._placeholder_photo = None
-        self.set_placeholder(PREVIEW_TARGET_WIDTH, round(PREVIEW_TARGET_WIDTH * 9 / 16))
+        self.set_placeholder(PREVIEW_BOX_WIDTH, PREVIEW_BOX_HEIGHT)
 
         self.badge_topleft = tk.Label(
             self.card, text=f"CAM {index + 1}", font=(FONT_FAMILY, 9, "bold"),
@@ -521,7 +528,15 @@ class App:
         image = source.latest_image()
         if image is None:
             return
-        photo = ImageTk.PhotoImage(image)
+        # Fit into the fixed preview box (pillarbox a vertical Shorts crop,
+        # letterbox nothing for 16:9/1:1) rather than resizing the Label to the
+        # image's own dimensions — the tile's layout must never depend on the
+        # chosen aspect/crop.
+        fitted = ImageOps.pad(
+            image, (PREVIEW_BOX_WIDTH, PREVIEW_BOX_HEIGHT),
+            color=PLACEHOLDER_COLOR, centering=(0.5, 0.5),
+        )
+        photo = ImageTk.PhotoImage(fitted)
         row.preview_label.configure(image=photo)
         row._last_photo = photo  # keep a reference or Tk drops the image
 
