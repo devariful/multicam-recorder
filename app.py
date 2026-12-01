@@ -181,6 +181,15 @@ class CameraRow:
         for widget in (self.camera_box, self.resolution_box, self.mic_box, self.aspect_box):
             widget.configure(state=state)
 
+    def update_device_lists(self, video_devices, audio_devices):
+        """Refreshes only the camera/mic dropdown OPTIONS (e.g. a newly plugged
+        in camera now shows up to pick). Never touches the current selection,
+        the live preview, or an active recording."""
+        self.video_devices = video_devices
+        self.audio_devices = audio_devices
+        self.camera_box["values"] = video_devices
+        self.mic_box["values"] = [NONE_MIC] + audio_devices
+
     def show_countdown(self, n):
         self.countdown_label.configure(text=str(n))
         self.countdown_label.place(in_=self.preview_label, relx=0, rely=0, relwidth=1, relheight=1)
@@ -371,26 +380,36 @@ class App:
             self.folder_var.set(chosen)
 
     def _refresh_devices(self):
-        for row in self.rows:
-            self._stop_preview(row)
-            row.card.destroy()
-
         self.video_devices, self.audio_devices = devices.list_devices()
-        saved_rows = self.saved_settings.get("rows", [])
 
-        callbacks = {
-            "on_device_change": self._on_row_device_change,
-            "on_record_toggle": self._on_row_record_toggle,
-        }
-        self.rows = []
-        for i in range(MAX_CAMERAS):
-            row = CameraRow(
-                self.rows_frame, i, self.video_devices, self.audio_devices, callbacks
-            )
-            if i < len(saved_rows):
-                row.apply_settings(saved_rows[i])
-                self._start_preview(row)
-            self.rows.append(row)
+        if not self.rows:
+            # First-time build only: create every tile from scratch, restoring
+            # last session's choices.
+            saved_rows = self.saved_settings.get("rows", [])
+            callbacks = {
+                "on_device_change": self._on_row_device_change,
+                "on_record_toggle": self._on_row_record_toggle,
+            }
+            self.rows = []
+            for i in range(MAX_CAMERAS):
+                row = CameraRow(
+                    self.rows_frame, i, self.video_devices, self.audio_devices, callbacks
+                )
+                if i < len(saved_rows):
+                    row.apply_settings(saved_rows[i])
+                    self._start_preview(row)
+                self.rows.append(row)
+        else:
+            # A later "Refresh devices" click: NEVER destroy/recreate tiles -
+            # that would silently orphan any active recording (its process has
+            # no row left to reference it, same class of bug as the 16GB leak)
+            # and would also reset every other tile's current camera/resolution
+            # /mic/aspect choice and live preview for no reason. Just update
+            # the camera/mic dropdown OPTIONS on every tile so newly connected
+            # devices show up to pick from; nothing already selected, running,
+            # or recording is touched.
+            for row in self.rows:
+                row.update_device_lists(self.video_devices, self.audio_devices)
 
         if not self.video_devices:
             messagebox.showwarning(

@@ -35,7 +35,8 @@ class PreviewFeed:
             "-update", "1", "-q:v", "4", "-f", "image2", str(jpg_path),
         ]
         self.process = track_process(subprocess.Popen(
-            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            args, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
         ))
         self.snapshot = SnapshotFeed(jpg_path, width, height)

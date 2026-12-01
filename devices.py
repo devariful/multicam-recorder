@@ -18,8 +18,14 @@ _ALT_NAME_LINE = re.compile(r"Alternative name")
 
 
 def _run(args):
+    # stdin MUST be redirected explicitly: a windowed/console-less process (the
+    # packaged .exe, built with --windowed) has no valid inherited stdin handle,
+    # and Windows can hang or fail spawning the child without this - confirmed
+    # live (refresh hung, and a preview restart after changing aspect silently
+    # failed the same way inside previewer.py's own Popen call).
     proc = subprocess.run(
         [FFMPEG, "-hide_banner", *args],
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
