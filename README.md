@@ -32,8 +32,10 @@ window. To run it from a terminal instead: `python app.py` (from this folder).
 3. Set **Save to** (top bar) to the folder recordings get written into.
 4. Click **● Record** on any tile to start just that camera — independently, the moment
    you click it. Every enabled camera runs its own `ffmpeg` process in parallel, so all
-   4 can record at once. **■ Stop** on a tile ends only that one. **Start All** / **Stop
-   All** (top bar) do every configured tile at once.
+   4 can record at once. **■ Stop** on a tile ends only that one. **Start All** (top bar)
+   shows a 3-2-1 countdown on every configured tile, then starts them all back-to-back
+   so they begin as close together as independent processes can — useful for keeping
+   multi-camera footage aligned. **Stop All** ends everything immediately, no countdown.
 5. Files land as `camN_<timestamp>.mp4` (or `.mov` — see below) directly in the folder
    as they record (not buffered in RAM).
 
