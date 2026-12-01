@@ -1,8 +1,9 @@
 # Multicam Recorder
 
 Native Windows desktop app (Tkinter, no browser/Electron) for recording from several
-USB-C 4K webcams at once, straight to local MP4 files. Up to 4 camera slots, each with
-its own resolution and microphone choice.
+USB-C 4K webcams at once, straight to local files. Up to 4 camera tiles, each with its
+own resolution, aspect/crop, and microphone choice, a live preview, and its own
+one-click Record/Stop — start and stop any camera independently, or all at once.
 
 ## Requirements
 
@@ -14,46 +15,73 @@ its own resolution and microphone choice.
 
 ## Run
 
-```
-python app.py
-```
+Double-click **`Multicam Recorder.bat`** in this folder (or the **Multicam Recorder**
+shortcut on the Desktop) — that's the actual way to launch it. `app.py` itself can't be
+double-clicked usefully: this machine has no `.py` file association, so opening it
+directly from Explorer does nothing. The `.bat` runs `pythonw app.py` with no console
+window. To run it from a terminal instead: `python app.py` (from this folder).
 
 ## Usage
 
 1. Plug in your cameras, then click **Refresh devices** if the app was already open.
-2. For each camera you want to record: tick **Cam N**, pick the camera from the first
-   dropdown, pick a resolution (auto-filled with what that camera reports), and pick a
-   microphone (or leave `(no audio)`).
-3. Set **Save to** to the folder you want the files written into.
-4. **Start Recording** launches one `ffmpeg` process per enabled camera, writing
-   `camN_<timestamp>.mp4` (or `.mov` — see below) directly to that folder as it
-   records (not buffered in RAM). Each slot keeps showing its live preview while
-   recording.
-5. **Stop Recording** asks each `ffmpeg` process to finalize its file cleanly.
+2. On each camera tile: pick the camera, a resolution (every one the camera actually
+   reports — pick a lower one like 720p/1080p instead of 4K to save disk space when you
+   don't need full quality), a microphone (or `(no audio)`), and a Format — **Standard**
+   (the camera's native 16:9), **Shorts** (9:16 vertical crop, centered) or **Square**
+   (1:1 crop, centered). The live preview updates immediately to show the crop.
+3. Set **Save to** (top bar) to the folder recordings get written into.
+4. Click **● Record** on any tile to start just that camera — independently, the moment
+   you click it. Every enabled camera runs its own `ffmpeg` process in parallel, so all
+   4 can record at once. **■ Stop** on a tile ends only that one. **Start All** / **Stop
+   All** (top bar) do every configured tile at once.
+5. Files land as `camN_<timestamp>.mp4` (or `.mov` — see below) directly in the folder
+   as they record (not buffered in RAM).
+
+## Resolution choices and frame rate
+
+Every resolution a camera's driver actually reports is offered — not just the top one —
+so you can trade quality for file size (4K vs 1080p vs 720p...). A label ending in
+**"(auto)"** means that resolution's frame rate is NOT independently selectable: some
+camera pins advertise a *range* (e.g. "up to 60fps") that ffmpeg's DirectShow input
+cannot actually lock to a chosen rate — tested directly against real hardware, every
+value tried failed with `Could not set video options`; only the pin's own built-in
+default (shown) actually opens. This is a driver/hardware ceiling, not something this
+app's code can route around. A resolution with NO "(auto)" suffix is a true fixed-rate
+pin and records at exactly the rate shown; if a camera exposes two fixed pins at the
+same resolution (e.g. real 30fps and 60fps pins), both are listed so you can pick.
 
 ## How it works
 
 `devices.py` asks `ffmpeg -list_devices true -f dshow` for the camera/mic names Windows
-exposes, and `-list_options true` per camera for its *fixed-rate* resolutions (ranged-fps
-pins like raw nv12 are skipped — ffmpeg's dshow input can't reliably lock an exact decimal
-fps inside a range). `recorder.py` starts one `ffmpeg -f dshow ...` process per enabled
-camera with the chosen resolution/codec and mic.
+exposes, and `-list_options true` per camera for its resolutions/rates. `recorder.py`
+starts one `ffmpeg -f dshow ...` process per recording camera with the chosen
+resolution/codec/mic/crop.
 
-If the chosen format is already compressed (mjpeg/h264 — the normal case for a real 4K
-UVC webcam), the file is a **straight stream copy**, no re-encoding: re-encoding 4K through
-libx264 while also deriving a live preview was dropping frames under load, while a copy
-keeps CPU load near zero so several simultaneous 4K cameras stay reliable. Stream-copied
-mjpeg is saved as `.mov` (the standard container for it); anything actually re-encoded
-(raw pixel formats only) is `.mp4`. The trade-off: mjpeg files are large — expect roughly
-30 MB/s per 4K/30fps camera, so budget disk space and write bandwidth (an SSD, not HDD)
-accordingly for 3-4 cameras at once.
+If the format is already compressed (mjpeg/h264 — the normal case for a real 4K UVC
+webcam) AND no crop is applied, the file is a **straight stream copy**, no re-encoding:
+re-encoding 4K through libx264 while also deriving a live preview was dropping frames
+under load, while a copy keeps CPU load near zero so several simultaneous 4K cameras
+stay reliable. Stream-copied mjpeg is saved as `.mov` (the standard container for it);
+anything actually re-encoded (raw pixel formats, or ANY crop — Shorts/Square always
+need a real decode+filter+encode pass) is `.mp4`. Stream-copy mjpeg files are large —
+expect roughly 30 MB/s per 4K/30fps camera, so budget disk space and write bandwidth
+(an SSD, not HDD) for several cameras at once; a lower resolution or a crop both avoid
+this by re-encoding (much smaller files, more CPU per camera).
 
-The live preview (shown both idle and while recording) is NOT piped over the process's
-stdout — that was tried first and it backpressures the whole ffmpeg process if Python
-doesn't drain it instantly, which is what caused the dropped-frame problem above. Instead
-each camera's ffmpeg process continuously overwrites a small JPEG snapshot file
-(`-update 1 -f image2`, scaled down, ~6fps) that the GUI just polls and redraws — cheap,
-and it can never stall the actual recording output.
+The live preview (shown both idle and while recording, including the crop) is NOT piped
+over the process's stdout — that was tried first and it backpressures the whole ffmpeg
+process if Python doesn't drain it instantly, which caused dropped frames. Instead each
+camera's ffmpeg process continuously overwrites a small JPEG snapshot file
+(`-update 1 -f image2`, scaled down, ~15fps) that the GUI just polls and redraws —
+cheap, and it can never stall the actual recording output.
+
+Stopping a recording never blocks the window: the actual stop (ask ffmpeg to finalize,
+then terminate/kill if it doesn't) runs on a background thread while the tile shows
+"Stopping…", and every ffmpeg process this app starts is also registered in a
+process-tracking list (`frames.py`) with an `atexit` hook that force-kills anything
+still alive when the app exits normally — a safety net against ever again losing track
+of a running recording. (It does NOT help if the app is force-killed from Task Manager
+instead of closed normally — `atexit` only runs on a normal exit.)
 
 No cloud upload, no browser engine anywhere in this — everything is local processes and
 local files.
@@ -66,19 +94,6 @@ has a camera open, ffmpeg will fail with `Could not run graph (sometimes caused 
 device already in use by other application)`. Close whatever else might be using that
 camera before recording. This is also why this app only ever runs one ffmpeg process
 per camera at a time (idle preview, or recording-with-preview) — never two.
-
-## Known limitation / needs testing with real hardware
-
-The device-list and resolution-list parsing in `devices.py` was written against
-ffmpeg's documented `dshow` output format, but this machine had no camera attached while
-building it, so the exact text ffmpeg prints for your specific webcams hasn't been
-verified. If **Refresh devices** shows no cameras or the resolution list looks wrong,
-run this by hand and send the output:
-
-```
-ffmpeg -hide_banner -list_devices true -f dshow -i dummy
-ffmpeg -hide_banner -list_options true -f dshow -i video="<exact camera name from above>"
-```
 
 ## Not built yet (ask if you want these)
 

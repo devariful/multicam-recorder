@@ -18,13 +18,16 @@ import threading
 import time
 from pathlib import Path
 
-from frames import SnapshotFeed, preview_dimensions, track_process
+from frames import SnapshotFeed, crop_geometry, preview_dimensions, track_process
 
 FFMPEG = "ffmpeg"
 
 
 class CameraRecording:
-    def __init__(self, label, video_device, fmt, audio_device, output_path, row_index=0):
+    def __init__(
+        self, label, video_device, fmt, audio_device, output_path, row_index=0,
+        aspect="standard",
+    ):
         self.label = label
         self.process = None
         self.start_time = None
@@ -34,26 +37,39 @@ class CameraRecording:
         self.stopping = False
         self.stopped = False
 
-        width, height = preview_dimensions(fmt["width"], fmt["height"])
+        crop = crop_geometry(fmt["width"], fmt["height"], aspect)
+        preview_w, preview_h = preview_dimensions(
+            crop[0] if crop else fmt["width"], crop[1] if crop else fmt["height"]
+        )
         jpg_path = Path(tempfile.gettempdir()) / f"multicam_preview_cam{row_index}.jpg"
-        self.snapshot = SnapshotFeed(jpg_path, width, height)
+        self.snapshot = SnapshotFeed(jpg_path, preview_w, preview_h)
 
-        # Stream-copying mjpeg into .mp4 triggers container warnings in some
-        # players; .mov is the standard, well-supported container for it.
-        if fmt["kind"] == "vcodec" and fmt["codec"] == "mjpeg":
+        # Cropping always needs a real decode+filter+encode pass, so there is no
+        # stream-copy path once `aspect` != "standard" — the output is always a
+        # fresh .mp4 (never mjpeg-in-.mov) in that case.
+        if crop is None and fmt["kind"] == "vcodec" and fmt["codec"] == "mjpeg":
+            # Stream-copying mjpeg into .mp4 triggers container warnings in some
+            # players; .mov is the standard, well-supported container for it.
             output_path = output_path.with_suffix(".mov")
+        else:
+            output_path = output_path.with_suffix(".mp4")
         self.output_path = output_path
         self._cmd = self._build_command(
-            video_device, fmt, audio_device, output_path, width, height, jpg_path
+            video_device, fmt, audio_device, output_path,
+            preview_w, preview_h, jpg_path, crop,
         )
 
-    def _build_command(self, video_device, fmt, audio_device, output_path, pw, ph, jpg_path):
+    def _build_command(self, video_device, fmt, audio_device, output_path, pw, ph, jpg_path, crop):
         args = [
             FFMPEG, "-hide_banner", "-y",
             "-f", "dshow", "-rtbufsize", "200M",
             "-video_size", f'{fmt["width"]}x{fmt["height"]}',
-            "-framerate", f'{fmt["fps"]:g}',
         ]
+        if fmt.get("fixed_fps", True):
+            args += ["-framerate", f'{fmt["fps"]:g}']
+        # else: a ranged pin — asking dshow for ANY explicit -framerate here
+        # fails ("Could not set video options"); omitting it negotiates the
+        # pin's own default instead, which is what fmt["fps"] already reports.
         if fmt["kind"] == "vcodec":
             args += ["-vcodec", fmt["codec"]]
         else:
@@ -63,14 +79,25 @@ class CameraRecording:
             input_value += f":audio={audio_device}"
         args += ["-i", input_value]
 
-        args += [
-            "-filter_complex", f"[0:v]scale={pw}:{ph},fps=15[prevout]",
-            "-map", "0:v",
-        ]
-        if fmt["kind"] == "vcodec":
-            args += ["-c:v", "copy"]
-        else:
+        if crop is None:
             args += [
+                "-filter_complex", f"[0:v]scale={pw}:{ph},fps=15[prevout]",
+                "-map", "0:v",
+            ]
+            if fmt["kind"] == "vcodec":
+                args += ["-c:v", "copy"]
+            else:
+                args += [
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-pix_fmt", "yuv420p",
+                ]
+        else:
+            _, _, crop_filter = crop
+            args += [
+                "-filter_complex",
+                f"[0:v]{crop_filter}[rec];"
+                f"[rec]split=2[recout][prev];[prev]scale={pw}:{ph},fps=15[prevout]",
+                "-map", "[recout]",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
                 "-pix_fmt", "yuv420p",
             ]

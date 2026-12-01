@@ -67,7 +67,7 @@ _OPTION_LINE = re.compile(
 
 
 def list_video_formats(device_name):
-    """Returns a sorted list of dicts: width, height, fps, kind, codec.
+    """Returns a sorted list of dicts: width, height, fps, fixed_fps, kind, codec.
 
     `kind` is "vcodec" for a compressed format (mjpeg, h264 — passed to ffmpeg as
     `-vcodec`) or "pixel_format" for a raw one (nv12, yuyv422, rgb24... — passed as
@@ -75,15 +75,22 @@ def list_video_formats(device_name):
     with -video_size/-framerate, or it reports "Could not set video options".
 
     Only distinct (width, height) == min == max entries are kept — that is how UVC
-    webcams report their discrete supported resolutions. min_fps == max_fps is
-    required too: a RANGED pin (e.g. nv12 reporting "fps=30 ... fps=59.9999", which
-    looks like "up to 60fps" support) cannot actually be locked to a specific rate
-    through ffmpeg's dshow input — every value tried (59.9999, 60, with or without
-    -video_size) failed with "Could not set video options" on a real such camera;
-    only the pin's own fixed default (usually 30) opens at all. So a camera only
-    offers a frame-rate CHOICE here when it has two or more separate FIXED pins at
-    the same resolution (e.g. true discrete 30fps and 60fps pins) — every such
-    fixed combination is kept, not just the fastest, so the UI can list them all.
+    webcams report their discrete supported resolutions.
+
+    `fixed_fps` distinguishes two real cases, both verified live against a real
+    camera (Lyra-CAM_28SX): a FIXED pin (min_fps == max_fps, e.g. mjpeg 4K@30) can
+    be locked to that exact rate by passing -framerate — set `fixed_fps: True` and
+    `fps` is that rate. A RANGED pin (e.g. nv12 reporting "fps=30 ... fps=59.9999",
+    which LOOKS like "up to 60fps" support) can NOT actually be locked to any
+    specific rate through ffmpeg's dshow input: every value tried (the max,
+    "60", with or without -video_size/-pixel_format) failed with "Could not set
+    video options" — but the resolution itself opens FINE as long as -framerate
+    is simply omitted, which negotiates the pin's own default (confirmed = its
+    reported min_fps every time tested). So ranged pins are kept too (earlier
+    code discarded them entirely, wrongly throwing away otherwise-perfectly-usable
+    720p/1080p options just because their advertised top fps wasn't reachable) —
+    `fixed_fps: False` and `fps` is that min (the honest, actually-achieved rate);
+    the caller (recorder.py/previewer.py) must omit -framerate for these.
     """
     output = _run(
         ["-list_options", "true", "-f", "dshow", "-i", f"video={device_name}"]
@@ -94,17 +101,31 @@ def list_video_formats(device_name):
         if not m:
             continue
         kind, codec, min_w, min_h, min_fps, max_w, max_h, max_fps = m.groups()
-        if min_w != max_w or min_h != max_h or min_fps != max_fps:
+        if min_w != max_w or min_h != max_h:
             continue
-        w, h, fps = int(min_w), int(min_h), float(max_fps)
-        key = (w, h, fps)
+        fixed = min_fps == max_fps
+        w, h = int(min_w), int(min_h)
+        fps = float(max_fps) if fixed else float(min_fps)
+        key = (w, h, fps, fixed)
         prev = seen.get(key)
         # Prefer a compressed codec (mjpeg/h264) over a raw one at the same
         # width/height/fps — cheaper to record (stream copy, no re-encode).
         if prev is None or (prev["kind"] != "vcodec" and kind == "vcodec"):
-            seen[key] = {"width": w, "height": h, "fps": fps, "kind": kind, "codec": codec}
-    return sorted(seen.values(), key=lambda f: (-f["width"] * f["height"], -f["fps"]))
+            seen[key] = {
+                "width": w, "height": h, "fps": fps, "fixed_fps": fixed,
+                "kind": kind, "codec": codec,
+            }
+    # A resolution that already has a FIXED pin at some fps doesn't need its
+    # ranged (same-default-fps) twin cluttering the list.
+    formats = list(seen.values())
+    fixed_keys = {(f["width"], f["height"], f["fps"]) for f in formats if f["fixed_fps"]}
+    formats = [
+        f for f in formats
+        if f["fixed_fps"] or (f["width"], f["height"], f["fps"]) not in fixed_keys
+    ]
+    return sorted(formats, key=lambda f: (-f["width"] * f["height"], -f["fps"]))
 
 
 def format_label(fmt):
-    return f'{fmt["width"]}x{fmt["height"]} @ {fmt["fps"]:g}fps'
+    base = f'{fmt["width"]}x{fmt["height"]} @ {fmt["fps"]:g}fps'
+    return base if fmt.get("fixed_fps", True) else f"{base} (auto)"

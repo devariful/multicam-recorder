@@ -34,6 +34,13 @@ FONT_FAMILY = "Segoe UI"
 PLACEHOLDER_COLOR = (18, 19, 23)
 PREVIEW_TARGET_WIDTH = 360
 
+ASPECT_LABELS = {
+    "standard": "Standard (16:9)",
+    "shorts": "Shorts (9:16)",
+    "square": "Square (1:1)",
+}
+ASPECT_BY_LABEL = {v: k for k, v in ASPECT_LABELS.items()}
+
 
 class CameraRow:
     def __init__(self, parent, index, video_devices, audio_devices, callbacks):
@@ -49,6 +56,7 @@ class CameraRow:
         self.camera_var = tk.StringVar()
         self.resolution_var = tk.StringVar()
         self.mic_var = tk.StringVar(value=NONE_MIC)
+        self.aspect_var = tk.StringVar(value=ASPECT_LABELS["standard"])
 
         self.card = tk.Frame(
             parent, bg=BG_CARD, highlightthickness=2,
@@ -94,6 +102,12 @@ class CameraRow:
         )
         self.mic_box.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
+        self.aspect_box = self._combobox(
+            settings, self.aspect_var, list(ASPECT_LABELS.values())
+        )
+        self.aspect_box.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        self.aspect_box.bind("<<ComboboxSelected>>", self._on_aspect_change)
+
         self.record_btn = tk.Button(
             self.card, text="●  Record", font=(FONT_FAMILY, 11, "bold"),
             bg=BG_CARD, fg=ACCENT, activebackground=BORDER_IDLE, activeforeground=ACCENT_HOVER,
@@ -134,6 +148,9 @@ class CameraRow:
             self.badge_topleft.configure(text=devices.format_label(self.formats[idx]))
         self._on_device_change(self)
 
+    def _on_aspect_change(self, _event=None):
+        self._on_device_change(self)
+
     def selected_format(self):
         idx = self.resolution_box.current()
         if idx < 0 or idx >= len(self.formats):
@@ -144,9 +161,12 @@ class CameraRow:
         mic = self.mic_var.get()
         return None if mic == NONE_MIC else mic
 
+    def selected_aspect(self):
+        return ASPECT_BY_LABEL.get(self.aspect_var.get(), "standard")
+
     def set_controls_enabled(self, is_enabled):
         state = "readonly" if is_enabled else "disabled"
-        for widget in (self.camera_box, self.resolution_box, self.mic_box):
+        for widget in (self.camera_box, self.resolution_box, self.mic_box, self.aspect_box):
             widget.configure(state=state)
 
     def active_frame_source(self):
@@ -187,11 +207,14 @@ class CameraRow:
             "camera": self.camera_var.get(),
             "resolution": self.resolution_var.get(),
             "mic": self.mic_var.get(),
+            "aspect": self.aspect_var.get(),
         }
 
     def apply_settings(self, saved):
         if not saved:
             return
+        if saved.get("aspect") in ASPECT_BY_LABEL:
+            self.aspect_var.set(saved["aspect"])
         if saved.get("camera") in self.video_devices:
             self.camera_var.set(saved["camera"])
             self._on_camera_change()
@@ -365,7 +388,9 @@ class App:
             row.set_status_idle()
             return
         try:
-            row.preview_feed = PreviewFeed(row.camera_var.get(), fmt, row.index)
+            row.preview_feed = PreviewFeed(
+                row.camera_var.get(), fmt, row.index, aspect=row.selected_aspect()
+            )
             row.set_status_live()
         except OSError:
             row.preview_feed = None
@@ -406,6 +431,7 @@ class App:
             audio_device=row.selected_mic(),
             output_path=output_path,
             row_index=row.index,
+            aspect=row.selected_aspect(),
         )
         recording.start()
         row.recording = recording

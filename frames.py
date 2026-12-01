@@ -44,6 +44,30 @@ def preview_dimensions(src_width, src_height, target_width=360):
     return target_width, max(height, 2)
 
 
+# aspect name -> (width, height) ratio. "standard" means no crop at all.
+CROP_ASPECTS = {"standard": None, "shorts": (9, 16), "square": (1, 1)}
+
+
+def crop_geometry(src_width, src_height, aspect):
+    """Returns (out_w, out_h, ffmpeg_crop_filter) for a centered crop to
+    `aspect` ("shorts" = 9:16 vertical, "square" = 1:1), or None for "standard"
+    (no crop at all — the original stream passes through untouched)."""
+    ratio = CROP_ASPECTS.get(aspect)
+    if ratio is None:
+        return None
+    rw, rh = ratio
+    out_w = src_width
+    out_h = round(out_w * rh / rw)
+    if out_h > src_height:
+        out_h = src_height
+        out_w = round(out_h * rw / rh)
+    out_w -= out_w % 2
+    out_h -= out_h % 2
+    out_w, out_h = max(out_w, 2), max(out_h, 2)
+    filter_str = f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})/2"
+    return out_w, out_h, filter_str
+
+
 class SnapshotFeed:
     def __init__(self, path, width, height):
         self.path = path

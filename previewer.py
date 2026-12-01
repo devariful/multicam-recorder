@@ -5,28 +5,33 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from frames import SnapshotFeed, preview_dimensions, track_process
+from frames import SnapshotFeed, crop_geometry, preview_dimensions, track_process
 
 FFMPEG = "ffmpeg"
 
 
 class PreviewFeed:
-    def __init__(self, video_device, fmt, row_index):
-        width, height = preview_dimensions(fmt["width"], fmt["height"])
+    def __init__(self, video_device, fmt, row_index, aspect="standard"):
+        crop = crop_geometry(fmt["width"], fmt["height"], aspect)
+        width, height = preview_dimensions(
+            crop[0] if crop else fmt["width"], crop[1] if crop else fmt["height"]
+        )
         jpg_path = Path(tempfile.gettempdir()) / f"multicam_preview_cam{row_index}.jpg"
         args = [
             FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
             "-f", "dshow",
             "-video_size", f'{fmt["width"]}x{fmt["height"]}',
-            "-framerate", f'{fmt["fps"]:g}',
         ]
+        if fmt.get("fixed_fps", True):
+            args += ["-framerate", f'{fmt["fps"]:g}']
         if fmt["kind"] == "vcodec":
             args += ["-vcodec", fmt["codec"]]
         else:
             args += ["-pixel_format", fmt["codec"]]
+        vf = f"{crop[2]}," if crop else ""
         args += [
             "-i", f"video={video_device}",
-            "-vf", f"scale={width}:{height},fps=15",
+            "-vf", f"{vf}scale={width}:{height},fps=15",
             "-update", "1", "-q:v", "4", "-f", "image2", str(jpg_path),
         ]
         self.process = track_process(subprocess.Popen(
