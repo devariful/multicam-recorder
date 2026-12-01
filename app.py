@@ -15,6 +15,7 @@ from recorder import CameraRecording
 
 MAX_CAMERAS = 4
 NONE_MIC = "(no audio)"
+START_ALL_COUNTDOWN = 3
 SETTINGS_PATH = Path.home() / ".multicam-recorder" / "settings.json"
 
 # -- dark, professional palette -------------------------------------------
@@ -84,6 +85,10 @@ class CameraRow:
             bg="#000000", fg=TEXT_MUTED, padx=7, pady=2,
         )
         self.badge_topright.place(in_=self.preview_label, relx=1.0, x=-8, y=8, anchor="ne")
+
+        self.countdown_label = tk.Label(
+            self.card, font=(FONT_FAMILY, 56, "bold"), bg="#000000", fg="white",
+        )
 
         settings = tk.Frame(self.card, bg=BG_CARD)
         settings.pack(fill="x", padx=10, pady=(10, 6))
@@ -168,6 +173,14 @@ class CameraRow:
         state = "readonly" if is_enabled else "disabled"
         for widget in (self.camera_box, self.resolution_box, self.mic_box, self.aspect_box):
             widget.configure(state=state)
+
+    def show_countdown(self, n):
+        self.countdown_label.configure(text=str(n))
+        self.countdown_label.place(in_=self.preview_label, relx=0, rely=0, relwidth=1, relheight=1)
+        self.countdown_label.lift()
+
+    def hide_countdown(self):
+        self.countdown_label.place_forget()
 
     def active_frame_source(self):
         return self.recording if self.recording is not None else self.preview_feed
@@ -278,7 +291,8 @@ class App:
         self._ghost_button(controls, "Browse…", self._browse_folder).pack(side="left", padx=4)
         self._ghost_button(controls, "Refresh devices", self._refresh_devices).pack(side="left", padx=4)
         self._ghost_button(controls, "Stop All", self.stop_all).pack(side="left", padx=(16, 4))
-        self._solid_button(controls, "●  Start All", self.start_all).pack(side="left", padx=4)
+        self.start_all_btn = self._solid_button(controls, "●  Start All", self.start_all)
+        self.start_all_btn.pack(side="left", padx=4)
 
         self.rows_frame = tk.Frame(root, bg=BG_APP)
         self.rows_frame.pack(fill="both", expand=True, padx=12, pady=12)
@@ -452,8 +466,26 @@ class App:
         if not startable:
             messagebox.showinfo("Nothing to record", "Pick a camera and resolution on at least one card first.")
             return
+        self.start_all_btn.configure(state="disabled")
         for row in startable:
+            row.set_controls_enabled(False)
+            row.record_btn.configure(state="disabled")
+        self._countdown_tick(startable, START_ALL_COUNTDOWN)
+
+    def _countdown_tick(self, rows, remaining):
+        if remaining > 0:
+            for row in rows:
+                row.show_countdown(remaining)
+            self.root.after(1000, lambda: self._countdown_tick(rows, remaining - 1))
+            return
+        for row in rows:
+            row.hide_countdown()
+        # Fire every camera's ffmpeg process back-to-back, no per-row delay, so
+        # they start as close together in real time as independent processes can.
+        for row in rows:
             self.start_single(row)
+            row.record_btn.configure(state="normal")  # re-enable as the Stop button
+        self.start_all_btn.configure(state="normal")
 
     def stop_all(self):
         for row in self.rows:
